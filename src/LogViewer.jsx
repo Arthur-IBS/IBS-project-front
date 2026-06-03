@@ -1,333 +1,591 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 
 const API_BASE = "http://127.0.0.1:8000/api";
 
-const glitchKeyframes = `
-@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600&display=swap');
+const LEVELS = [
+  { key: "I", label: "INFO", color: "#4fc3f7" },
+  { key: "D", label: "DEBUG", color: "#81c784" },
+  { key: "W", label: "WARN", color: "#ffb74d" },
+  { key: "E", label: "ERROR", color: "#e57373" },
+];
 
-@keyframes scanline {
-  0% { transform: translateY(-100%); }
-  100% { transform: translateY(100vh); }
+function parseLogLine(line) {
+  const match = line.match(/\[(\d{2}\.\d{2}\.\d{4})\s(\d{2}:\d{2}:\d{2})\],\s(\w+),\s([DIWE])\s+(.*)/);
+  if (!match) return { raw: line };
+  return {
+    date: match[1],
+    time: match[2],
+    thread: match[3],
+    level: match[4],
+    message: match[5],
+  };
 }
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+
+function getLevelColor(level) {
+  const l = LEVELS.find(x => x.key === level);
+  return l ? l.color : "#8896a5";
 }
-@keyframes fadeSlideIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+
+function getLevelLabel(level) {
+  const map = { I: "INFO", D: "DEBUG", W: "WARN", E: "ERROR" };
+  return map[level] || level;
 }
-@keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(0,255,128,0.4); }
-  50% { box-shadow: 0 0 0 6px rgba(0,255,128,0); }
-}
-@keyframes spinDot {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-`;
 
 export default function LogViewer() {
-  const [logs, setLogs] = useState(null);
-  const [filename, setFilename] = useState("");
+  // log state
+  const [lines, setLines] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
-  const [filter, setFilter] = useState("");
-  const [fetchTime, setFetchTime] = useState(null);
-  const [lineCount, setLineCount] = useState(0);
-  const bottomRef = useRef(null);
+  const [filename, setFilename] = useState("");
+  const [totalLines, setTotalLines] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [windowInfo, setWindowInfo] = useState(null);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [lastRefresh, setLastRefresh] = useState(null);
 
-  const fetchLogs = async () => {
+  // global filters (used for both viewer and export)
+  const [selectedLevels, setSelectedLevels] = useState([]);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [timeFrom, setTimeFrom] = useState("");
+  const [timeTo, setTimeTo] = useState("");
+
+  // export
+  const [showExport, setShowExport] = useState(false);
+  const [exportError, setExportError] = useState(null);
+
+  const containerRef = useRef(null);
+  const bottomRef = useRef(null);
+  const isFirstLoad = useRef(true);
+  const pageRef = useRef(1);
+  const hasMoreRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const filtersRef = useRef({ selectedLevels, dateFrom, dateTo, timeFrom, timeTo });
+
+  // keep refs in sync
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
+
+  useEffect(() => {
+    hasMoreRef.current = hasMore;
+  }, [hasMore]);
+
+  useEffect(() => {
+    loadingMoreRef.current = loadingMore;
+  }, [loadingMore]);
+
+  useEffect(() => {
+    filtersRef.current = { selectedLevels, dateFrom, dateTo, timeFrom, timeTo };
+  }, [selectedLevels, dateFrom, dateTo, timeFrom, timeTo]);
+
+  const buildUrl = (pageNum, filters) => {
+    const { selectedLevels, dateFrom, dateTo, timeFrom, timeTo } = filters;
+    let url = `${API_BASE}/logs/?page=${pageNum}`;
+    if (selectedLevels.length > 0) url += `&levels=${selectedLevels.join(",")}`;
+    if (dateFrom) url += `&date_from=${dateFrom}`;
+    if (dateTo) url += `&date_to=${dateTo}`;
+    if (timeFrom && dateFrom && dateTo) url += `&time_from=${timeFrom}`;
+    if (timeTo && dateFrom && dateTo) url += `&time_to=${timeTo}`;
+    return url;
+  };
+
+  const fetchLogs = async (resetPage = true) => {
     setLoading(true);
     setError(null);
-    const start = Date.now();
+    const currentPage = resetPage ? 1 : pageRef.current;
+    const filters = filtersRef.current;
+    console.log("Fetching URL:", buildUrl(1, filtersRef.current));
+ 
+
     try {
-      const res = await fetch(`${API_BASE}/logs/`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const res = await fetch(buildUrl(currentPage, filters));
       const data = await res.json();
-      setLogs(data.content);
+
+      if (!res.ok) {
+        setError(data.error || "Something went wrong");
+        return;
+      }
+
+      setLines(data.lines);
       setFilename(data.filename);
-      setLineCount(data.content.split("\n").length);
-      setFetchTime(Date.now() - start);
-    } catch (err) {
-      setError(err.message);
+      setTotalLines(data.total_lines);
+      setHasMore(data.has_more);
+      setPage(resetPage ? 1 : currentPage);
+      setWindowInfo({ start: data.window_start, end: data.window_end });
+      setLastRefresh(new Date());
+      isFirstLoad.current = true;
+    } catch {
+      setError("Could not connect to server");
     } finally {
       setLoading(false);
     }
   };
 
-  const downloadLog = () => {
-    window.open(`${API_BASE}/logs/download/`, "_blank");
-  };
+  const loadMore = async () => {
+    if (!hasMoreRef.current || loadingMoreRef.current) return;
 
-  const filteredLines = logs
-    ? logs.split("\n").filter((line) =>
-        filter ? line.toLowerCase().includes(filter.toLowerCase()) : true
-      )
-    : [];
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
 
-  const getLineColor = (line) => {
-    const l = line.toLowerCase();
-    if (l.includes("error") || l.includes("fail") || l.includes("critical"))
-      return "#ff4d6d";
-    if (l.includes("warn")) return "#ffd166";
-    if (l.includes("success") || l.includes("completed") || l.includes("ok"))
-      return "#06d6a0";
-    if (l.includes("info") || l.includes("started")) return "#90e0ef";
-    return "#c9d1d9";
-  };
+    const nextPage = pageRef.current + 1;
+    const filters = filtersRef.current;
 
-  useEffect(() => {
-    if (bottomRef.current && logs) {
-      bottomRef.current.scrollIntoView({ behavior: "smooth" });
+    try {
+      const res = await fetch(buildUrl(nextPage, filters));
+      const data = await res.json();
+      if (!res.ok) return;
+
+      const container = containerRef.current;
+      const prevHeight = container ? container.scrollHeight : 0;
+
+      setLines(prev => [...data.lines, ...prev]);
+      setHasMore(data.has_more);
+      hasMoreRef.current = data.has_more;
+      setPage(nextPage);
+      pageRef.current = nextPage;
+
+      // restore scroll position after prepend
+      requestAnimationFrame(() => {
+        if (container) {
+          container.scrollTop = container.scrollHeight - prevHeight;
+        }
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      });
+    } catch {
+      setError("Failed to load more");
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
     }
-  }, [logs]);
+  };
+
+  // scroll to bottom on first load
+  useEffect(() => {
+    if (lines.length > 0 && isFirstLoad.current) {
+      setTimeout(() => {
+        if (bottomRef.current) {
+          bottomRef.current.scrollIntoView({ behavior: "auto" });
+        }
+        isFirstLoad.current = false;
+      }, 50);
+    }
+  }, [lines]);
+
+  // scroll detection — using ref based approach for reliability
+ useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+ 
+    let ticking = false;
+ 
+    const onScroll = () => {
+      if (!ticking) {
+        requestAnimationFrame(() => {
+          if (
+            container.scrollTop <= 50 &&
+            hasMoreRef.current &&
+            !loadingMoreRef.current
+          ) {
+            loadMore();
+          }
+          ticking = false;
+        });
+        ticking = true;
+      }
+    };
+ 
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => container.removeEventListener("scroll", onScroll);
+}, [lines]);
+ 
+
+  // auto refresh
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const interval = setInterval(() => fetchLogs(true), 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [autoRefresh]);
+
+  const toggleLevel = (key) => {
+    setSelectedLevels(prev =>
+      prev.includes(key) ? prev.filter(l => l !== key) : [...prev, key]
+    );
+  };
+
+  const clearFilters = () => {
+    setSelectedLevels([]);
+    setDateFrom("");
+    setDateTo("");
+    setTimeFrom("");
+    setTimeTo("");
+  };
+
+  const hasActiveFilters = selectedLevels.length > 0 || dateFrom || dateTo;
+
+  const handleExport = () => {
+    setExportError(null);
+    if (!dateFrom || !dateTo) {
+      setExportError("Please set a date range in the filters above before exporting.");
+      return;
+    }
+    let url = `${API_BASE}/logs/export/?date_from=${dateFrom}&date_to=${dateTo}`;
+    if (timeFrom) url += `&time_from=${timeFrom}`;
+    if (timeTo) url += `&time_to=${timeTo}`;
+    if (selectedLevels.length > 0) url += `&levels=${selectedLevels.join(",")}`;
+    window.open(url, "_blank");
+  };
+
+  const inputStyle = (active) => ({
+    padding: "5px 8px",
+    background: "#0d1219",
+    border: `1px solid ${active ? "#4fc3f7" : "#1e2d3d"}`,
+    color: "#c5cdd8",
+    fontSize: "11px",
+    fontFamily: "inherit",
+    outline: "none",
+    colorScheme: "dark",
+  });
+
+  const disabledInputStyle = {
+    padding: "5px 8px",
+    background: "#0d1219",
+    border: "1px solid #111820",
+    color: "#1a2535",
+    fontSize: "11px",
+    fontFamily: "inherit",
+    outline: "none",
+    colorScheme: "dark",
+    cursor: "not-allowed",
+  };
 
   return (
-    <>
-      <style>{glitchKeyframes}</style>
+    <div style={{
+      height: "100vh",
+      background: "#0b0f14",
+      color: "#c5cdd8",
+      fontFamily: "'Share Tech Mono', 'Courier New', monospace",
+      display: "flex",
+      flexDirection: "column",
+      overflow: "hidden",
+    }}>
+      <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+
+      {/* ── Header ── */}
       <div style={{
-        minHeight: "100vh",
-        background: "#0a0c0f",
-        fontFamily: "'Barlow', sans-serif",
-        color: "#c9d1d9",
-        position: "relative",
-        overflow: "hidden",
+        padding: "12px 24px",
+        borderBottom: "1px solid #1a2030",
+        background: "#0d1219",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: "10px",
+        flexShrink: 0,
       }}>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div style={{
+              width: "7px", height: "7px", borderRadius: "50%",
+              background: autoRefresh ? "#4fc3f7" : "#2a3a4a",
+              boxShadow: autoRefresh ? "0 0 8px #4fc3f7" : "none",
+              transition: "all 0.3s",
+            }} />
+            <span style={{ fontSize: "16px", letterSpacing: "3px", color: "#e0e8f0" }}>
+              LOG<span style={{ color: "#4fc3f7" }}>::</span>VIEWER
+            </span>
+          </div>
+          <div style={{ fontSize: "10px", color: "#2a3a4a", marginTop: "3px", letterSpacing: "1px" }}>
+            {filename ? `▸ ${filename}` : "NO FILE LOADED"}
+            {windowInfo && ` · ${windowInfo.start} → ${windowInfo.end}`}
+            {lastRefresh && ` · ${lastRefresh.toLocaleTimeString()}`}
+          </div>
+        </div>
 
-        {/* Scanline overlay */}
-        <div style={{
-          position: "fixed", top: 0, left: 0, right: 0, bottom: 0,
-          background: "repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px)",
-          pointerEvents: "none", zIndex: 10,
-        }} />
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button onClick={() => setAutoRefresh(p => !p)} style={{
+            padding: "6px 12px",
+            background: autoRefresh ? "rgba(79,195,247,0.08)" : "transparent",
+            border: `1px solid ${autoRefresh ? "#4fc3f7" : "#1e2d3d"}`,
+            color: autoRefresh ? "#4fc3f7" : "#2a3a4a",
+            cursor: "pointer", fontSize: "10px", letterSpacing: "1px", fontFamily: "inherit",
+          }}>
+            {autoRefresh ? "⟳ AUTO ON" : "⟳ AUTO OFF"}
+          </button>
 
-        {/* Moving scan beam */}
-        <div style={{
-          position: "fixed", top: 0, left: 0, right: 0, height: "2px",
-          background: "linear-gradient(90deg, transparent, rgba(0,255,128,0.15), transparent)",
-          animation: "scanline 6s linear infinite",
-          pointerEvents: "none", zIndex: 11,
-        }} />
+          <button onClick={() => fetchLogs(true)} disabled={loading} style={{
+            padding: "6px 18px",
+            background: loading ? "transparent" : "#4fc3f7",
+            color: loading ? "#4fc3f7" : "#0b0f14",
+            border: "1px solid #4fc3f7",
+            cursor: loading ? "not-allowed" : "pointer",
+            fontSize: "11px", letterSpacing: "2px", fontFamily: "inherit", fontWeight: "bold",
+          }}>
+            {loading ? "LOADING..." : "▶ FETCH"}
+          </button>
+        </div>
+      </div>
 
-        <div style={{ maxWidth: "960px", margin: "0 auto", padding: "40px 24px" }}>
+      {/* ── Global Filters ── */}
+      <div style={{
+        padding: "10px 24px",
+        borderBottom: "1px solid #1a2030",
+        background: "#0a0e13",
+        flexShrink: 0,
+      }}>
+        <div style={{ display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap" }}>
 
-          {/* Header */}
-          <div style={{ marginBottom: "36px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
-              <div style={{
-                width: "8px", height: "8px", borderRadius: "50%",
-                background: "#00ff80", animation: "pulse 2s infinite",
-              }} />
-              <span style={{
-                fontFamily: "'Share Tech Mono', monospace",
-                fontSize: "11px", letterSpacing: "4px",
-                color: "#00ff80", textTransform: "uppercase",
-              }}>System Active</span>
+          {/* Level */}
+          <div>
+            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>LEVEL</div>
+            <div style={{ display: "flex", gap: "5px" }}>
+              {LEVELS.map(l => (
+                <button key={l.key} onClick={() => toggleLevel(l.key)} style={{
+                  padding: "4px 10px",
+                  background: selectedLevels.includes(l.key) ? `${l.color}15` : "transparent",
+                  border: `1px solid ${selectedLevels.includes(l.key) ? l.color : "#1e2d3d"}`,
+                  color: selectedLevels.includes(l.key) ? l.color : "#2a3a4a",
+                  cursor: "pointer", fontSize: "9px", letterSpacing: "1px",
+                  fontFamily: "inherit", transition: "all 0.15s",
+                }}>
+                  {l.label}
+                </button>
+              ))}
             </div>
-            <h1 style={{
-              fontFamily: "'Share Tech Mono', monospace",
-              fontSize: "clamp(24px, 4vw, 36px)",
-              fontWeight: 400, margin: 0,
-              color: "#e6edf3", letterSpacing: "2px",
-            }}>
-              LOG<span style={{ color: "#00ff80" }}>/</span>VIEWER
-            </h1>
-            <p style={{ margin: "6px 0 0", fontSize: "13px", color: "#6e7681", letterSpacing: "0.5px" }}>
-              Django REST API · File Stream Interface
-            </p>
           </div>
 
-          {/* Controls */}
-          <div style={{
-            display: "flex", flexWrap: "wrap", gap: "12px",
-            marginBottom: "24px", alignItems: "center",
-          }}>
-            <button onClick={fetchLogs} disabled={loading} style={{
-              background: loading ? "transparent" : "#00ff80",
-              color: loading ? "#00ff80" : "#0a0c0f",
-              border: "1px solid #00ff80",
-              padding: "10px 24px",
-              fontFamily: "'Share Tech Mono', monospace",
-              fontSize: "13px", letterSpacing: "2px",
-              cursor: loading ? "not-allowed" : "pointer",
-              transition: "all 0.2s",
-              display: "flex", alignItems: "center", gap: "8px",
+          {/* Date range */}
+          <div>
+            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>DATE FROM</div>
+            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+              style={inputStyle(dateFrom)} />
+          </div>
+
+          <div>
+            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>DATE TO</div>
+            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+              style={inputStyle(dateTo)} />
+          </div>
+
+          {/* Time range — disabled until date set */}
+          <div>
+            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>TIME FROM</div>
+            <input type="time" value={timeFrom} onChange={e => setTimeFrom(e.target.value)}
+              disabled={!dateFrom || !dateTo}
+              style={!dateFrom || !dateTo ? disabledInputStyle : inputStyle(timeFrom)} />
+          </div>
+
+          <div>
+            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>TIME TO</div>
+            <input type="time" value={timeTo} onChange={e => setTimeTo(e.target.value)}
+              disabled={!dateFrom || !dateTo}
+              style={!dateFrom || !dateTo ? disabledInputStyle : inputStyle(timeTo)} />
+          </div>
+
+          {/* Action buttons */}
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button onClick={() => fetchLogs(true)} style={{
+              padding: "5px 14px", background: "#4fc3f7", color: "#0b0f14",
+              border: "none", cursor: "pointer", fontSize: "10px",
+              letterSpacing: "1px", fontFamily: "inherit", fontWeight: "bold",
             }}>
-              {loading ? (
-                <>
-                  <div style={{
-                    width: "10px", height: "10px",
-                    border: "2px solid #00ff80",
-                    borderTopColor: "transparent",
-                    borderRadius: "50%",
-                    animation: "spinDot 0.7s linear infinite",
-                  }} />
-                  FETCHING...
-                </>
-              ) : "▶ FETCH LOGS"}
+              APPLY
             </button>
 
-            {logs && (
-              <button onClick={downloadLog} style={{
-                background: "transparent",
-                color: "#90e0ef", border: "1px solid #90e0ef",
-                padding: "10px 24px",
-                fontFamily: "'Share Tech Mono', monospace",
-                fontSize: "13px", letterSpacing: "2px",
-                cursor: "pointer", transition: "all 0.2s",
-              }}
-                onMouseEnter={e => {
-                  e.target.style.background = "#90e0ef";
-                  e.target.style.color = "#0a0c0f";
-                }}
-                onMouseLeave={e => {
-                  e.target.style.background = "transparent";
-                  e.target.style.color = "#90e0ef";
-                }}
-              >
-                ↓ DOWNLOAD
+            {hasActiveFilters && (
+              <button onClick={clearFilters} style={{
+                padding: "5px 10px", background: "transparent",
+                border: "1px solid #e5737330", color: "#e57373",
+                cursor: "pointer", fontSize: "10px", fontFamily: "inherit",
+              }}>
+                ✕ CLEAR
               </button>
             )}
 
-            {logs && (
-              <input
-                type="text"
-                placeholder="Filter lines..."
-                value={filter}
-                onChange={e => setFilter(e.target.value)}
-                style={{
-                  background: "#0d1117", border: "1px solid #30363d",
-                  color: "#c9d1d9", padding: "10px 16px",
-                  fontFamily: "'Share Tech Mono', monospace",
-                  fontSize: "13px", outline: "none",
-                  flex: "1", minWidth: "160px",
-                  transition: "border-color 0.2s",
-                }}
-                onFocus={e => e.target.style.borderColor = "#00ff80"}
-                onBlur={e => e.target.style.borderColor = "#30363d"}
-              />
+            <button onClick={() => { setShowExport(p => !p); setExportError(null); }} style={{
+              padding: "5px 12px",
+              background: showExport ? "rgba(129,199,132,0.08)" : "transparent",
+              border: `1px solid ${showExport ? "#81c784" : "#1e2d3d"}`,
+              color: showExport ? "#81c784" : "#2a3a4a",
+              cursor: "pointer", fontSize: "10px", letterSpacing: "1px", fontFamily: "inherit",
+            }}>
+              ↓ EXPORT CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Export panel */}
+        {showExport && (
+          <div style={{
+            marginTop: "10px",
+            padding: "12px",
+            background: "#090d12",
+            border: "1px solid #1a2030",
+          }}>
+            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "8px", letterSpacing: "1px" }}>
+              EXPORT USES FILTERS ABOVE — date range is required
+            </div>
+            <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+              {!dateFrom || !dateTo ? (
+                <span style={{ fontSize: "10px", color: "#e57373" }}>
+                  ✗ Set DATE FROM and DATE TO in filters above to export
+                </span>
+              ) : (
+                <span style={{ fontSize: "10px", color: "#81c784" }}>
+                  ✓ Will export: {dateFrom} → {dateTo}
+                  {timeFrom && ` · from ${timeFrom}`}
+                  {timeTo && ` to ${timeTo}`}
+                  {selectedLevels.length > 0 && ` · levels: ${selectedLevels.join(", ")}`}
+                </span>
+              )}
+              <button onClick={handleExport} style={{
+                padding: "6px 18px", background: "#81c784", color: "#0b0f14",
+                border: "none", cursor: "pointer", fontSize: "10px",
+                letterSpacing: "2px", fontFamily: "inherit", fontWeight: "bold",
+              }}>
+                ↓ DOWNLOAD CSV
+              </button>
+            </div>
+            {exportError && (
+              <div style={{ color: "#e57373", fontSize: "10px", marginTop: "6px" }}>✗ {exportError}</div>
             )}
           </div>
+        )}
+      </div>
 
-          {/* Error */}
-          {error && (
-            <div style={{
-              background: "rgba(255,77,109,0.08)",
-              border: "1px solid rgba(255,77,109,0.4)",
-              padding: "14px 18px", marginBottom: "20px",
-              fontFamily: "'Share Tech Mono', monospace",
-              fontSize: "13px", color: "#ff4d6d",
-              animation: "fadeSlideIn 0.3s ease",
-            }}>
-              ✗ {error}
+      {/* ── Error ── */}
+      {error && (
+        <div style={{
+          margin: "10px 24px 0",
+          padding: "10px 14px",
+          background: "rgba(229,115,115,0.06)",
+          border: "1px solid rgba(229,115,115,0.25)",
+          color: "#e57373", fontSize: "11px",
+          flexShrink: 0,
+        }}>
+          ✗ {error}
+        </div>
+      )}
+
+      {/* ── Empty state ── */}
+      {!lines.length && !loading && !error && (
+        <div style={{
+          flex: 1, display: "flex", flexDirection: "column",
+          alignItems: "center", justifyContent: "center",
+          color: "#1e2d3d", fontSize: "11px", letterSpacing: "3px", gap: "10px",
+        }}>
+          <div style={{ fontSize: "36px" }}>▶</div>
+          <div>PRESS FETCH TO LOAD LOGS</div>
+          <div style={{ fontSize: "9px", color: "#111820" }}>
+            use filters above to narrow results · export CSV for large ranges
+          </div>
+        </div>
+      )}
+
+      {/* ── Log area ── */}
+      {lines.length > 0 && (
+        <div
+          ref={containerRef}
+          style={{
+            flex: 1,
+            overflowY: "auto",
+            scrollbarWidth: "thin",
+            scrollbarColor: "#1e2d3d #0b0f14",
+          }}
+        >
+          {loadingMore && (
+            <div style={{ padding: "8px", textAlign: "center", fontSize: "10px", color: "#4fc3f7", letterSpacing: "2px" }}>
+              ↑ LOADING OLDER LOGS...
             </div>
           )}
 
-          {/* Meta bar */}
-          {logs && (
-            <div style={{
-              display: "flex", gap: "24px", flexWrap: "wrap",
-              padding: "10px 16px", marginBottom: "12px",
-              background: "#0d1117", border: "1px solid #21262d",
-              fontFamily: "'Share Tech Mono', monospace",
-              fontSize: "11px", color: "#6e7681",
-              animation: "fadeSlideIn 0.3s ease",
-            }}>
-              <span>FILE: <span style={{ color: "#c9d1d9" }}>{filename}</span></span>
-              <span>LINES: <span style={{ color: "#c9d1d9" }}>{lineCount}</span></span>
-              <span>MATCHED: <span style={{ color: "#00ff80" }}>{filteredLines.length}</span></span>
-              {fetchTime && <span>FETCHED IN: <span style={{ color: "#ffd166" }}>{fetchTime}ms</span></span>}
+          {hasMore && !loadingMore && (
+            <div style={{ padding: "5px", textAlign: "center", fontSize: "10px", color: "#1a2535", letterSpacing: "1px" }}>
+              ↑ scroll to top for older logs
             </div>
           )}
 
-          {/* Log output */}
-          {logs && (
-            <div style={{
-              background: "#0d1117",
-              border: "1px solid #21262d",
-              borderLeft: "3px solid #00ff80",
-              maxHeight: "520px", overflowY: "auto",
-              animation: "fadeSlideIn 0.4s ease",
-              scrollbarWidth: "thin",
-              scrollbarColor: "#30363d #0d1117",
-            }}>
-              {filteredLines.length === 0 ? (
-                <div style={{
-                  padding: "40px", textAlign: "center",
-                  fontFamily: "'Share Tech Mono', monospace",
-                  color: "#6e7681", fontSize: "13px",
+          {!hasMore && (
+            <div style={{ padding: "5px", textAlign: "center", fontSize: "10px", color: "#111820", letterSpacing: "1px" }}>
+              — beginning of log —
+            </div>
+          )}
+
+          {lines.map((line, i) => {
+            const parsed = parseLogLine(line);
+            return (
+              <div key={`${page}-${i}`}
+                style={{
+                  display: "flex",
+                  borderBottom: "1px solid rgba(26,32,48,0.4)",
+                  padding: "2px 0",
+                  transition: "background 0.1s",
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = "rgba(79,195,247,0.025)"}
+                onMouseLeave={e => e.currentTarget.style.background = "transparent"}
+              >
+                <span style={{
+                  color: "#1a2535", padding: "0 12px", minWidth: "48px",
+                  textAlign: "right", fontSize: "10px", flexShrink: 0,
+                  userSelect: "none", paddingTop: "3px",
                 }}>
-                  No lines match "{filter}"
-                </div>
-              ) : (
-                filteredLines.map((line, i) => (
-                  <div key={i} style={{
-                    display: "flex", gap: "0",
-                    borderBottom: "1px solid rgba(33,38,45,0.5)",
-                    transition: "background 0.15s",
-                  }}
-                    onMouseEnter={e => e.currentTarget.style.background = "rgba(0,255,128,0.04)"}
-                    onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                  >
-                    <span style={{
-                      fontFamily: "'Share Tech Mono', monospace",
-                      fontSize: "11px", color: "#3d444d",
-                      padding: "8px 14px", minWidth: "52px",
-                      textAlign: "right", userSelect: "none",
-                      borderRight: "1px solid #21262d",
-                      flexShrink: 0,
-                    }}>
-                      {(i + 1).toString().padStart(3, "0")}
+                  {i + 1}
+                </span>
+
+                {parsed.raw ? (
+                  <span style={{ fontSize: "11px", padding: "2px 8px", color: "#2a3a4a", wordBreak: "break-all" }}>
+                    {parsed.raw}
+                  </span>
+                ) : (
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", padding: "2px 8px 2px 0", alignItems: "baseline" }}>
+                    <span style={{ fontSize: "10px", color: "#2a3a4a", flexShrink: 0 }}>
+                      [{parsed.date} {parsed.time}]
+                    </span>
+                    <span style={{ fontSize: "10px", color: "#1e2d3d", flexShrink: 0 }}>
+                      {parsed.thread}
                     </span>
                     <span style={{
-                      fontFamily: "'Share Tech Mono', monospace",
-                      fontSize: "13px", padding: "8px 16px",
-                      color: getLineColor(line),
-                      wordBreak: "break-all", lineHeight: "1.6",
+                      fontSize: "9px", padding: "1px 6px", flexShrink: 0, letterSpacing: "1px",
+                      border: `1px solid ${getLevelColor(parsed.level)}35`,
+                      color: getLevelColor(parsed.level),
+                      background: `${getLevelColor(parsed.level)}08`,
                     }}>
-                      {line || <span style={{ color: "#3d444d" }}>·</span>}
+                      {getLevelLabel(parsed.level)}
+                    </span>
+                    <span style={{
+                      fontSize: "12px", lineHeight: "1.5", wordBreak: "break-word",
+                      color: parsed.level === 'E' ? "#e57373" :
+                             parsed.level === 'W' ? "#ffb74d" :
+                             parsed.level === 'D' ? "#81c784" : "#c5cdd8",
+                    }}>
+                      {parsed.message}
                     </span>
                   </div>
-                ))
-              )}
-              <div ref={bottomRef} />
-            </div>
-          )}
-
-          {/* Empty state */}
-          {!logs && !loading && !error && (
-            <div style={{
-              border: "1px dashed #21262d", padding: "80px 40px",
-              textAlign: "center",
-            }}>
-              <div style={{
-                fontFamily: "'Share Tech Mono', monospace",
-                fontSize: "32px", color: "#21262d", marginBottom: "12px",
-              }}>▶</div>
-              <p style={{
-                fontFamily: "'Share Tech Mono', monospace",
-                fontSize: "13px", color: "#3d444d", letterSpacing: "2px",
-              }}>
-                AWAITING FETCH COMMAND
-              </p>
-            </div>
-          )}
-
-          {/* Footer */}
-          <div style={{
-            marginTop: "32px", paddingTop: "16px",
-            borderTop: "1px solid #21262d",
-            display: "flex", justifyContent: "space-between",
-            fontFamily: "'Share Tech Mono', monospace",
-            fontSize: "10px", color: "#3d444d", letterSpacing: "1px",
-          }}>
-            <span>GET /api/logs/</span>
-            <span style={{ animation: "blink 1.2s infinite" }}>█</span>
-          </div>
-
+                )}
+              </div>
+            );
+          })}
+          <div ref={bottomRef} />
         </div>
+      )}
+
+      {/* ── Footer ── */}
+      <div style={{
+        padding: "5px 24px",
+        borderTop: "1px solid #1a2030",
+        background: "#0d1219",
+        display: "flex",
+        justifyContent: "space-between",
+        fontSize: "10px",
+        color: "#1a2535",
+        letterSpacing: "1px",
+        flexShrink: 0,
+      }}>
+        <span>GET /api/logs/ · GET /api/logs/export/ · POST|PUT /api/config/</span>
+        <span>PAGE {page} · {lines.length} SHOWN · {totalLines} TOTAL</span>
       </div>
-    </>
+    </div>
   );
 }

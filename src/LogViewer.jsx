@@ -31,7 +31,7 @@ function getLevelLabel(level) {
   return map[level] || level;
 }
 
-export default function LogViewer() {
+export default function LogViewer({ token, onLogout }) {
   const [lines, setLines] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -52,6 +52,7 @@ export default function LogViewer() {
 
   const [showExport, setShowExport] = useState(false);
   const [exportError, setExportError] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const containerRef = useRef(null);
   const bottomRef = useRef(null);
@@ -60,13 +61,24 @@ export default function LogViewer() {
   const hasMoreRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const filtersRef = useRef({ selectedLevels, dateFrom, dateTo, timeFrom, timeTo });
+  const tokenRef = useRef(token);
 
   useEffect(() => { pageRef.current = page; }, [page]);
   useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
   useEffect(() => { loadingMoreRef.current = loadingMore; }, [loadingMore]);
+  useEffect(() => { tokenRef.current = token; }, [token]);
   useEffect(() => {
     filtersRef.current = { selectedLevels, dateFrom, dateTo, timeFrom, timeTo };
   }, [selectedLevels, dateFrom, dateTo, timeFrom, timeTo]);
+
+  const authHeaders = () => ({
+    Authorization: `Bearer ${tokenRef.current}`,
+  });
+
+  const handleUnauthorized = () => {
+    setError("Session expired. Please log in again.");
+    onLogout();
+  };
 
   const buildUrl = (pageNum, filters) => {
     const { selectedLevels, dateFrom, dateTo, timeFrom, timeTo } = filters;
@@ -86,7 +98,15 @@ export default function LogViewer() {
     const filters = filtersRef.current;
 
     try {
-      const res = await fetch(buildUrl(currentPage, filters));
+      const res = await fetch(buildUrl(currentPage, filters), {
+        headers: authHeaders(),
+      });
+
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
       const data = await res.json();
 
       if (!res.ok) {
@@ -98,9 +118,7 @@ export default function LogViewer() {
       setFilename(data.filename);
       setTotalLines(data.total_lines);
       setHasMore(data.has_more);
-      hasMoreRef.current = data.has_more;
       setPage(resetPage ? 1 : currentPage);
-      pageRef.current = resetPage ? 1 : currentPage;
       setWindowInfo({ start: data.window_start, end: data.window_end });
       setLastRefresh(new Date());
       isFirstLoad.current = true;
@@ -121,7 +139,15 @@ export default function LogViewer() {
     const filters = filtersRef.current;
 
     try {
-      const res = await fetch(buildUrl(nextPage, filters));
+      const res = await fetch(buildUrl(nextPage, filters), {
+        headers: authHeaders(),
+      });
+
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
       const data = await res.json();
       if (!res.ok) return;
 
@@ -134,7 +160,6 @@ export default function LogViewer() {
       setPage(nextPage);
       pageRef.current = nextPage;
 
-      // Restore scroll position after prepend
       requestAnimationFrame(() => {
         if (container) {
           container.scrollTop = container.scrollHeight - prevHeight;
@@ -149,7 +174,6 @@ export default function LogViewer() {
     }
   };
 
-  // Scroll to bottom on first load
   useEffect(() => {
     if (lines.length > 0 && isFirstLoad.current) {
       setTimeout(() => {
@@ -161,18 +185,20 @@ export default function LogViewer() {
     }
   }, [lines]);
 
-  // Scroll detection — simplified, no ticking logic
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    let ticking = false;
     const onScroll = () => {
-      if (
-        container.scrollTop <= 100 &&
-        hasMoreRef.current &&
-        !loadingMoreRef.current
-      ) {
-        loadMore();
+      if (!ticking) {
+        requestAnimationFrame(() => {
+          if (container.scrollTop <= 50 && hasMoreRef.current && !loadingMoreRef.current) {
+            loadMore();
+          }
+          ticking = false;
+        });
+        ticking = true;
       }
     };
 
@@ -180,9 +206,12 @@ export default function LogViewer() {
     return () => container.removeEventListener("scroll", onScroll);
   }, [lines]);
 
-  // Auto refresh
+  // auto refresh — fetches immediately when turned on, then every 5 min
   useEffect(() => {
     if (!autoRefresh) return;
+
+    fetchLogs(true);
+
     const interval = setInterval(() => fetchLogs(true), 5 * 60 * 1000);
     return () => clearInterval(interval);
   }, [autoRefresh]);
@@ -203,17 +232,47 @@ export default function LogViewer() {
 
   const hasActiveFilters = selectedLevels.length > 0 || dateFrom || dateTo;
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExportError(null);
     if (!dateFrom || !dateTo) {
       setExportError("Please set a date range in the filters above before exporting.");
       return;
     }
+
     let url = `${API_BASE}/logs/export/?date_from=${dateFrom}&date_to=${dateTo}`;
     if (timeFrom) url += `&time_from=${timeFrom}`;
     if (timeTo) url += `&time_to=${timeTo}`;
     if (selectedLevels.length > 0) url += `&levels=${selectedLevels.join(",")}`;
-    window.open(url, "_blank");
+
+    setExporting(true);
+    try {
+      const res = await fetch(url, { headers: authHeaders() });
+
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
+      if (!res.ok) {
+        const data = await res.json();
+        setExportError(data.error || "Export failed");
+        return;
+      }
+
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = `logs_${dateFrom}_to_${dateTo}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    } catch {
+      setExportError("Could not connect to server");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const inputStyle = (active) => ({
@@ -251,7 +310,6 @@ export default function LogViewer() {
     }}>
       <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet" />
 
-      {/* Header */}
       <div style={{
         padding: "12px 24px",
         borderBottom: "1px solid #1a2030",
@@ -282,7 +340,7 @@ export default function LogViewer() {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
           <button onClick={() => setAutoRefresh(p => !p)} style={{
             padding: "6px 12px",
             background: autoRefresh ? "rgba(79,195,247,0.08)" : "transparent",
@@ -303,10 +361,19 @@ export default function LogViewer() {
           }}>
             {loading ? "LOADING..." : "▶ FETCH"}
           </button>
+
+          <button onClick={onLogout} style={{
+            padding: "6px 12px",
+            background: "transparent",
+            border: "1px solid #1e2d3d",
+            color: "#6e7681",
+            cursor: "pointer", fontSize: "10px", letterSpacing: "1px", fontFamily: "inherit",
+          }}>
+            LOGOUT
+          </button>
         </div>
       </div>
 
-      {/* Filters */}
       <div style={{
         padding: "10px 24px",
         borderBottom: "1px solid #1a2030",
@@ -392,8 +459,10 @@ export default function LogViewer() {
 
         {showExport && (
           <div style={{
-            marginTop: "10px", padding: "12px",
-            background: "#090d12", border: "1px solid #1a2030",
+            marginTop: "10px",
+            padding: "12px",
+            background: "#090d12",
+            border: "1px solid #1a2030",
           }}>
             <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "8px", letterSpacing: "1px" }}>
               EXPORT USES FILTERS ABOVE — date range is required
@@ -411,12 +480,13 @@ export default function LogViewer() {
                   {selectedLevels.length > 0 && ` · levels: ${selectedLevels.join(", ")}`}
                 </span>
               )}
-              <button onClick={handleExport} style={{
-                padding: "6px 18px", background: "#81c784", color: "#0b0f14",
-                border: "none", cursor: "pointer", fontSize: "10px",
+              <button onClick={handleExport} disabled={exporting} style={{
+                padding: "6px 18px", background: exporting ? "transparent" : "#81c784",
+                color: exporting ? "#81c784" : "#0b0f14",
+                border: "1px solid #81c784", cursor: exporting ? "not-allowed" : "pointer", fontSize: "10px",
                 letterSpacing: "2px", fontFamily: "inherit", fontWeight: "bold",
               }}>
-                ↓ DOWNLOAD CSV
+                {exporting ? "EXPORTING..." : "↓ DOWNLOAD CSV"}
               </button>
             </div>
             {exportError && (
@@ -426,20 +496,19 @@ export default function LogViewer() {
         )}
       </div>
 
-      {/* Error */}
       {error && (
         <div style={{
           margin: "10px 24px 0",
           padding: "10px 14px",
           background: "rgba(229,115,115,0.06)",
           border: "1px solid rgba(229,115,115,0.25)",
-          color: "#e57373", fontSize: "11px", flexShrink: 0,
+          color: "#e57373", fontSize: "11px",
+          flexShrink: 0,
         }}>
           ✗ {error}
         </div>
       )}
 
-      {/* Empty state */}
       {!lines.length && !loading && !error && (
         <div style={{
           flex: 1, display: "flex", flexDirection: "column",
@@ -454,7 +523,6 @@ export default function LogViewer() {
         </div>
       )}
 
-      {/* Log area */}
       {lines.length > 0 && (
         <div
           ref={containerRef}
@@ -486,8 +554,7 @@ export default function LogViewer() {
           {lines.map((line, i) => {
             const parsed = parseLogLine(line);
             return (
-              <div
-                key={i}
+              <div key={`${page}-${i}`}
                 style={{
                   display: "flex",
                   borderBottom: "1px solid rgba(26,32,48,0.4)",
@@ -527,10 +594,10 @@ export default function LogViewer() {
                     </span>
                     <span style={{
                       fontSize: "12px", lineHeight: "1.5", wordBreak: "break-word",
-                      color: parsed.level === 'E' ? "#e57373" :
-                        parsed.level === 'I' ? "#4fc3f7" :
-                        parsed.level === 'W' ? "#ffb74d" :
-                        parsed.level === 'D' ? "#81c784" : "#c5cdd8",
+                      color: parsed.level === 'I' ? "#4fc3f7" :
+                             parsed.level === 'E' ? "#e57373" :
+                             parsed.level === 'W' ? "#ffb74d" :
+                             parsed.level === 'D' ? "#81c784" : "#c5cdd8",
                     }}>
                       {parsed.message}
                     </span>
@@ -543,7 +610,6 @@ export default function LogViewer() {
         </div>
       )}
 
-      {/* Footer */}
       <div style={{
         padding: "5px 24px",
         borderTop: "1px solid #1a2030",

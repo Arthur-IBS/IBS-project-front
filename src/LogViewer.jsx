@@ -340,7 +340,7 @@ export default function LogViewer({ token, onLogout }) {
             {/* Show new lines count if any came in from background refresh */}
 
           </div>
-          <div style={{ fontSize: "10px", color: "#2a3a4a", marginTop: "3px", letterSpacing: "1px" }}>
+          <div style={{ fontSize: "10px", color: "#ffffff", marginTop: "3px", letterSpacing: "1px" }}>
             {filename ? `▸ ${filename}` : "NO FILE LOADED"}
             {windowInfo && ` · ${windowInfo.start} → ${windowInfo.end}`}
             {lastRefresh && ` · ${lastRefresh.toLocaleTimeString()}`}
@@ -368,7 +368,7 @@ export default function LogViewer({ token, onLogout }) {
 
           {/* App dropdown */}
           <div>
-            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>APPLICATION</div>
+            <div style={{ fontSize: "9px", color: "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>APPLICATION</div>
             <select value={selectedApp} onChange={e => setSelectedApp(e.target.value)} style={selectStyle}>
               {apps.map(app => (
                 <option key={app.app_name} value={app.app_name}>
@@ -380,14 +380,14 @@ export default function LogViewer({ token, onLogout }) {
 
           {/* Level */}
           <div>
-            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>LEVEL</div>
+            <div style={{ fontSize: "9px", color: "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>LEVEL</div>
             <div style={{ display: "flex", gap: "5px" }}>
               {LEVELS.map(l => (
                 <button key={l.key} onClick={() => toggleLevel(l.key)} style={{
                   padding: "4px 10px",
                   background: selectedLevels.includes(l.key) ? `${l.color}15` : "transparent",
                   border: `1px solid ${selectedLevels.includes(l.key) ? l.color : "#1e2d3d"}`,
-                  color: selectedLevels.includes(l.key) ? l.color : "#2a3a4a",
+                  color: selectedLevels.includes(l.key) ? l.color : "#ffffff",
                   cursor: "pointer", fontSize: "9px", letterSpacing: "1px",
                   fontFamily: "inherit", transition: "all 0.15s",
                 }}>
@@ -399,23 +399,23 @@ export default function LogViewer({ token, onLogout }) {
 
           {/* Dates */}
           <div>
-            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>DATE FROM</div>
+            <div style={{ fontSize: "9px", color: "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>DATE FROM</div>
             <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inputStyle(dateFrom)} />
           </div>
           <div>
-            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>DATE TO</div>
+            <div style={{ fontSize: "9px", color: "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>DATE TO</div>
             <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={inputStyle(dateTo)} />
           </div>
 
           {/* Times */}
           <div>
-            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>TIME FROM</div>
+            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>TIME FROM</div>
             <input type="time" value={timeFrom} onChange={e => setTimeFrom(e.target.value)}
               disabled={!dateFrom || !dateTo}
               style={!dateFrom || !dateTo ? disabledInputStyle : inputStyle(timeFrom)} />
           </div>
           <div>
-            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#2a3a4a", marginBottom: "4px", letterSpacing: "1px" }}>TIME TO</div>
+            <div style={{ fontSize: "9px", color: !dateFrom || !dateTo ? "#1a2030" : "#ffffff", marginBottom: "4px", letterSpacing: "1px" }}>TIME TO</div>
             <input type="time" value={timeTo} onChange={e => setTimeTo(e.target.value)}
               disabled={!dateFrom || !dateTo}
               style={!dateFrom || !dateTo ? disabledInputStyle : inputStyle(timeTo)} />
@@ -440,7 +440,7 @@ export default function LogViewer({ token, onLogout }) {
               padding: "5px 12px",
               background: showExport ? "rgba(129,199,132,0.08)" : "transparent",
               border: `1px solid ${showExport ? "#81c784" : "#1e2d3d"}`,
-              color: showExport ? "#81c784" : "#2a3a4a",
+              color: showExport ? "#81c784" : "#ffffff",
               cursor: "pointer", fontSize: "10px", letterSpacing: "1px", fontFamily: "inherit",
             }}>↓ EXPORT CSV</button>
           </div>
@@ -449,7 +449,7 @@ export default function LogViewer({ token, onLogout }) {
         {/* Export panel */}
         {showExport && (
           <div style={{ marginTop: "10px", padding: "12px", background: "#090d12", border: "1px solid #1a2030" }}>
-            <div style={{ fontSize: "9px", color: "#2a3a4a", marginBottom: "8px", letterSpacing: "1px" }}>
+            <div style={{ fontSize: "9px", color: "#ffffff", marginBottom: "8px", letterSpacing: "1px" }}>
               EXPORT USES FILTERS ABOVE — date range required
             </div>
             <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
@@ -537,13 +537,13 @@ export default function LogViewer({ token, onLogout }) {
                 }}>{i + 1}</span>
 
                 {parsed.raw ? (
-                  <span style={{ fontSize: "11px", padding: "2px 8px", color: "#2a3a4a", wordBreak: "break-all" }}>
+                  <span style={{ fontSize: "11px", padding: "2px 8px", color: "#ffffff", wordBreak: "break-all" }}>
                     {parsed.raw}
                   </span>
                 ) : (
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", padding: "2px 8px 2px 0", alignItems: "baseline" }}>
-                    <span style={{ fontSize: "10px", color: "#2a3a4a", flexShrink: 0 }}>[{parsed.date} {parsed.time}]</span>
-                    <span style={{ fontSize: "10px", color: "#1e2d3d", flexShrink: 0 }}>{parsed.thread}</span>
+                    <span style={{ fontSize: "10px", color: "#ffffff", flexShrink: 0 }}>[{parsed.date} {parsed.time}]</span>
+                    <span style={{ fontSize: "10px", color: "#ffffff", flexShrink: 0 }}>{parsed.thread}</span>
                     <span style={{
                       fontSize: "9px", padding: "1px 6px", flexShrink: 0, letterSpacing: "1px",
                       border: `1px solid ${getLevelColor(parsed.level)}35`,
